@@ -1,0 +1,24 @@
+# Data and Output
+*.mp4
+*.avi
+*.npy
+*.bmp
+*.raw
+*.jpg
+*.png
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+
+# IDEs
+.vscode/
+.idea/
+
+# Logs
+*.log
+WORK_SUMMARY_*.md
