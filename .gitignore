@@ -22,3 +22,5 @@ ENV/
 # Logs
 *.log
 WORK_SUMMARY_*.md
+
+.worktrees/
