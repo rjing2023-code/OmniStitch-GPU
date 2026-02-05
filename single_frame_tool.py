@@ -7,7 +7,7 @@ import re
 import gc
 import threading
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox, filedialog, colorchooser
 from PIL import Image, ImageTk
 from collections import deque
 
@@ -697,6 +697,10 @@ class StitcherApp:
         self.engine = StitcherEngine(ROOT_DIR, EXTERNAL_CONFIG_DIR)
         
         self.manual_lowres_mask = {} # (r, c) -> True/False/None
+        self.manual_mask_map = {}
+        self.mask_color = (0, 0, 255)
+        self.mask_alpha_var = tk.DoubleVar(value=0.3)
+        self.mask_enabled_var = tk.BooleanVar(value=True)
         
         self.create_widgets()
         
@@ -742,7 +746,10 @@ class StitcherApp:
 
         self.lowres_tint_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(left_panel, text="Low Res Mask (Tint)", variable=self.lowres_tint_var).pack(anchor="w", padx=(20, 0))
-        
+
+        ttk.Checkbutton(left_panel, text="Show Mask", variable=self.mask_enabled_var).pack(anchor="w", pady=(10, 0))
+        ttk.Button(left_panel, text="Mask Settings...", command=self.open_mask_settings).pack(fill=tk.X, pady=(2, 5))
+
         # Projection Mode Combobox
         ttk.Label(left_panel, text="Projection Mode:").pack(anchor="w", pady=(10, 0))
         self.projection_var = tk.StringVar(value="spherical")
@@ -831,6 +838,82 @@ class StitcherApp:
         text, color = self.get_state_visuals(new_state, cam_idx)
         if (r, c) in self.cam_buttons:
             self.cam_buttons[(r, c)].config(text=text, bg=color)
+
+    def open_mask_settings(self):
+        win = tk.Toplevel(self.root)
+        win.title("Mask Settings")
+        win.geometry("520x480")
+
+        frame = ttk.Frame(win)
+        frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+
+        grid_frame = ttk.Frame(frame)
+        grid_frame.pack()
+
+        self.mask_buttons = {}
+        for r in range(5):
+            for c in range(5):
+                cam_idx = r * 5 + c + 1
+                state = self.manual_mask_map.get((r, c), False)
+                text, color = self.get_mask_state_visuals(state, cam_idx)
+                btn = tk.Button(
+                    grid_frame,
+                    text=text,
+                    bg=color,
+                    width=8,
+                    height=3,
+                    command=lambda r=r, c=c: self.toggle_mask_state(r, c)
+                )
+                btn.grid(row=r, column=c, padx=2, pady=2)
+                self.mask_buttons[(r, c)] = btn
+
+        controls = ttk.Frame(frame)
+        controls.pack(fill=tk.X, pady=10)
+
+        ttk.Label(controls, text="Mask Color:").pack(anchor="w")
+        self.mask_color_btn = tk.Button(
+            controls,
+            text="Pick Color",
+            bg=self._mask_color_hex(),
+            command=self.choose_mask_color
+        )
+        self.mask_color_btn.pack(anchor="w", pady=(2, 8))
+
+        ttk.Label(controls, text="Opacity (0-100):").pack(anchor="w")
+        tk.Scale(
+            controls,
+            from_=0,
+            to=100,
+            orient=tk.HORIZONTAL,
+            variable=self.mask_alpha_var
+        ).pack(fill=tk.X)
+
+    def _mask_color_hex(self):
+        b, g, r = self.mask_color
+        return f"#{r:02x}{g:02x}{b:02x}"
+
+    def choose_mask_color(self):
+        color = colorchooser.askcolor()
+        if color and color[0] is not None:
+            r, g, b = [int(v) for v in color[0]]
+            self.mask_color = (b, g, r)
+            if hasattr(self, "mask_color_btn"):
+                self.mask_color_btn.config(bg=self._mask_color_hex())
+
+    def get_mask_state_visuals(self, state, cam_idx):
+        if state:
+            return f"Cam {cam_idx}\nOn", "#aaffaa"
+        return f"Cam {cam_idx}\nOff", "#f0f0f0"
+
+    def toggle_mask_state(self, r, c):
+        curr = self.manual_mask_map.get((r, c), False)
+        new_state = not curr
+        self.manual_mask_map[(r, c)] = new_state
+
+        cam_idx = r * 5 + c + 1
+        text, color = self.get_mask_state_visuals(new_state, cam_idx)
+        if (r, c) in self.mask_buttons:
+            self.mask_buttons[(r, c)].config(text=text, bg=color)
     def on_reload(self):
         try:
             idx = self.avi_index_var.get()
