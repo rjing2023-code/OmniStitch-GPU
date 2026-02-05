@@ -453,6 +453,10 @@ class GpuStitcher:
                       non_uniform_view=False,
                       enable_lowres_tint=False,
                       draw_source_borders=False,
+                      manual_mask_map=None,
+                      mask_color=(0, 0, 255),
+                      mask_alpha=0.0,
+                      mask_enabled=False,
                       global_lowres=False,
                       manual_lowres_mask=None,
                       return_individual_warps=False,
@@ -465,6 +469,7 @@ class GpuStitcher:
         
         lowres_accum = torch.zeros((1, 1, self.h_canv, self.w_canv), device=self.device, dtype=torch.float32)
         highres_accum = torch.zeros((1, 1, self.h_canv, self.w_canv), device=self.device, dtype=torch.float32)
+        mask_accum = torch.zeros((1, 1, self.h_canv, self.w_canv), device=self.device, dtype=torch.float32)
         
         individual_warps = {} # To store warped images if requested
         raw_frames = {} # To store raw images if requested
@@ -480,9 +485,13 @@ class GpuStitcher:
                 img_np = images_dict[cam_idx]
                 target_frame_num = ref_frame_num + CAM_OFFSETS[r * 5 + c]
                 is_low = get_lowres_flag(r, c, target_frame_num, non_uniform_view)
-                
+
                 if global_lowres:
                     is_low = True
+
+                mask_on = False
+                if mask_enabled and manual_mask_map is not None:
+                    mask_on = manual_mask_map.get((r, c), False)
 
                 manual_override = False
                 if manual_lowres_mask is not None and (r, c) in manual_lowres_mask:
@@ -528,6 +537,9 @@ class GpuStitcher:
                     lowres_accum[:, :, y:y+h, x:x+w] += weight
                 else:
                     highres_accum[:, :, y:y+h, x:x+w] += weight
+
+                if mask_on:
+                    mask_accum[:, :, y:y+h, x:x+w] += weight
                 
                 if return_individual_warps:
                     w_np = warped.squeeze(0).permute(1, 2, 0).byte().cpu().numpy()
@@ -545,6 +557,14 @@ class GpuStitcher:
             if final_tint_mask.max() > 0.01:
                 alpha_map = final_tint_mask.repeat(1, 3, 1, 1) * self.lowres_tint_alpha
                 final_canvas = final_canvas * (1.0 - alpha_map) + self.lowres_tint_color * alpha_map
+                final_canvas = torch.clamp(final_canvas, 0, 255)
+
+        if mask_enabled and mask_alpha > 0:
+            final_mask = torch.clamp(mask_accum, 0, 1.0)
+            if final_mask.max() > 0.01:
+                alpha_map = final_mask.repeat(1, 3, 1, 1) * mask_alpha
+                mask_color_tensor = torch.tensor(mask_color, device=self.device).view(1, 3, 1, 1)
+                final_canvas = final_canvas * (1.0 - alpha_map) + mask_color_tensor * alpha_map
                 final_canvas = torch.clamp(final_canvas, 0, 255)
 
         res_np = final_canvas.squeeze(0).permute(1, 2, 0).byte().cpu().numpy()
@@ -657,7 +677,7 @@ class StitcherEngine:
         map_storage = generate_map_storage(self.calib_images, self.final_transforms, self.stitched_bboxes, self.canvas_size, projection_type=self.current_projection_type)
         self.stitcher = GpuStitcher(map_storage, self.canvas_size, self.vig_map, self.gain_scalars, self.final_transforms, projection_type=self.current_projection_type)
         
-    def render_frame(self, frame_num, non_uniform, lowres_tint, projection_type, global_lowres=False, manual_lowres_mask=None, return_individual_warps=False, return_raw_frames=False, background_mode="white", return_alpha=False):
+    def render_frame(self, frame_num, non_uniform, lowres_tint, projection_type, manual_mask_map=None, mask_color=(0, 0, 255), mask_alpha=0.0, mask_enabled=False, global_lowres=False, manual_lowres_mask=None, return_individual_warps=False, return_raw_frames=False, background_mode="white", return_alpha=False):
         if not self.stitcher: return None
         
         # Check if projection mode changed
@@ -681,6 +701,10 @@ class StitcherEngine:
             non_uniform_view=non_uniform,
             enable_lowres_tint=lowres_tint,
             draw_source_borders=False,
+            manual_mask_map=manual_mask_map,
+            mask_color=mask_color,
+            mask_alpha=mask_alpha,
+            mask_enabled=mask_enabled,
             global_lowres=global_lowres,
             manual_lowres_mask=manual_lowres_mask,
             return_individual_warps=return_individual_warps,
@@ -983,7 +1007,11 @@ class StitcherApp:
                 self.non_uniform_var.get(),
                 self.lowres_tint_var.get(),
                 self.projection_var.get(),
-                self.global_lowres_var.get(),
+                manual_mask_map=self.manual_mask_map,
+                mask_color=self.mask_color,
+                mask_alpha=self.mask_alpha_var.get() / 100.0,
+                mask_enabled=self.mask_enabled_var.get(),
+                global_lowres=self.global_lowres_var.get(),
                 manual_lowres_mask=self.manual_lowres_mask,
                 background_mode=self.bg_mode_var.get()
             )
@@ -1035,7 +1063,11 @@ class StitcherApp:
                 self.non_uniform_var.get(),
                 self.lowres_tint_var.get(),
                 self.projection_var.get(),
-                self.global_lowres_var.get(),
+                manual_mask_map=self.manual_mask_map,
+                mask_color=self.mask_color,
+                mask_alpha=self.mask_alpha_var.get() / 100.0,
+                mask_enabled=self.mask_enabled_var.get(),
+                global_lowres=self.global_lowres_var.get(),
                 manual_lowres_mask=self.manual_lowres_mask,
                 return_individual_warps=True,
                 background_mode=bg_mode,
@@ -1091,7 +1123,11 @@ class StitcherApp:
                 self.non_uniform_var.get(),
                 self.lowres_tint_var.get(),
                 self.projection_var.get(),
-                self.global_lowres_var.get(),
+                manual_mask_map=self.manual_mask_map,
+                mask_color=self.mask_color,
+                mask_alpha=self.mask_alpha_var.get() / 100.0,
+                mask_enabled=self.mask_enabled_var.get(),
+                global_lowres=self.global_lowres_var.get(),
                 manual_lowres_mask=self.manual_lowres_mask,
                 return_individual_warps=True,
                 return_raw_frames=True,
@@ -1166,7 +1202,11 @@ class StitcherApp:
                 self.non_uniform_var.get(),
                 self.lowres_tint_var.get(),
                 self.projection_var.get(),
-                self.global_lowres_var.get(),
+                manual_mask_map=self.manual_mask_map,
+                mask_color=self.mask_color,
+                mask_alpha=self.mask_alpha_var.get() / 100.0,
+                mask_enabled=self.mask_enabled_var.get(),
+                global_lowres=self.global_lowres_var.get(),
                 manual_lowres_mask=self.manual_lowres_mask,
                 background_mode=bg_mode,
                 return_alpha=True
